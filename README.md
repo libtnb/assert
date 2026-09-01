@@ -17,7 +17,7 @@ on [go-cmp](https://github.com/google/go-cmp).
 go get github.com/libtnb/assert
 ```
 
-Requires Go 1.24+.
+Requires Go 1.21+.
 
 ## Usage
 
