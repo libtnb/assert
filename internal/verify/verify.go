@@ -64,6 +64,8 @@ func display(v any) string {
 	switch v.(type) {
 	case string, []byte:
 		return fmt.Sprintf("%q", v)
+	case fmt.Stringer:
+		return fmt.Sprint(v)
 	}
 	return fmt.Sprintf("%#v", v)
 }
@@ -127,14 +129,25 @@ func Equal[T comparable](t TB, fatal bool, got, want T, msg []any) {
 	if eq {
 		return
 	}
-	fail(t, fatal, msg, "not equal\n%s%s",
-		aligned("got", display(got), "want", display(want)), failureDiff(got, want))
+	fail(t, fatal, msg, "not equal\n%s", unequal(got, want))
+}
+
+// unequal renders got and want; coinciding displays fall back to %#v.
+func unequal(got, want any) string {
+	g, w := display(got), display(want)
+	if g == w {
+		g, w = fmt.Sprintf("%#v", got), fmt.Sprintf("%#v", want)
+	}
+	s := aligned("got", g, "want", w)
+	if g == w && reflect.ValueOf(got).Kind() == reflect.Pointer {
+		return s + "\nnote: pointers compare by identity; DeepEqual compares the pointees"
+	}
+	return s + failureDiff(got, want, g, w)
 }
 
 // failureDiff appends a go-cmp diff when the flat got/want lines are too
 // long to eyeball; the verdict itself never depends on it.
-func failureDiff(got, want any) string {
-	g, w := display(got), display(want)
+func failureDiff(got, want any, g, w string) string {
 	fitsInline := len(g)+len(w) < 80 && !strings.Contains(g, "\n") && !strings.Contains(w, "\n")
 	if fitsInline {
 		return ""
@@ -211,7 +224,7 @@ func ErrorAs(t TB, fatal bool, err error, target any, msg []any) {
 	if errors.As(err, target) {
 		return
 	}
-	fail(t, fatal, msg, "no error in the chain matches %T\nerr: %v", target, err)
+	fail(t, fatal, msg, "no error in the chain matches %v\nerr: %v", reflect.TypeOf(target).Elem(), err)
 }
 
 func ErrorContains(t TB, fatal bool, err error, substr string, msg []any) {
@@ -264,7 +277,7 @@ func isNil(v any) bool {
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
 		return rv.IsNil()
 	}
 	return false

@@ -78,6 +78,35 @@ type uncomparableErr struct{ tags []string } //nolint:unused // presence makes t
 
 func (uncomparableErr) Error() string { return "bad" }
 
+func TestEqual_FailureRendersStringers(t *testing.T) {
+	r := &recordTB{}
+	must.Equal(r, 500*time.Millisecond, time.Second)
+	if got := lastFatal(t, r); !strings.Contains(got, "got: 500ms") || !strings.Contains(got, "want: 1s") {
+		t.Fatalf("String output missing: %q", got)
+	}
+}
+
+type lossy struct{ Name, Email string }
+
+func (l lossy) String() string { return l.Name }
+
+func TestEqual_LossyStringerFallsBackToGoSyntax(t *testing.T) {
+	r := &recordTB{}
+	must.Equal(r, lossy{"a", "x"}, lossy{"a", "y"})
+	if got := lastFatal(t, r); !strings.Contains(got, `Email:"x"`) || !strings.Contains(got, `Email:"y"`) {
+		t.Fatalf("fields missing: %q", got)
+	}
+}
+
+func TestEqual_SamePointeesNoteIdentity(t *testing.T) {
+	type point struct{ X int }
+	r := &recordTB{}
+	must.Equal(r, &point{1}, &point{1})
+	if got := lastFatal(t, r); !strings.Contains(got, "compare by identity") {
+		t.Fatalf("identity note missing: %q", got)
+	}
+}
+
 func TestEqual_LongValuesGetDiff(t *testing.T) {
 	type config struct{ Host, Name, Zone, Region, Owner string }
 	r := &recordTB{}
@@ -163,6 +192,12 @@ func TestErrorAs(t *testing.T) {
 	var ce *customErr
 	must.ErrorAs(t, err, &ce)
 	must.Equal(t, ce.code, 7)
+
+	r := &recordTB{}
+	must.ErrorAs(r, errBoom, &ce)
+	if got := lastFatal(t, r); !strings.Contains(got, "matches *must_test.customErr\n") {
+		t.Fatalf("target type missing: %q", got)
+	}
 }
 
 type customErr struct{ code int }

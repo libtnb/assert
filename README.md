@@ -47,8 +47,9 @@ func TestOrder(t *testing.T) {
   database round-trip despite the monotonic clock.
 - **No panics on interface arguments.** Comparing errors whose dynamic
   type is uncomparable fails with a hint instead of crashing the test.
-- **Readable failures.** Aligned `got:`/`want:` lines, plus a go-cmp
-  diff whenever the values are too long to eyeball.
+- **Readable failures.** Aligned `got:`/`want:` lines that render enums
+  and durations through `String`, plus a go-cmp diff whenever the values
+  are too long to eyeball.
 - **`DeepEqual` accepts `cmp.Option`s** for unexported fields and custom
   semantics, and reports go-cmp's structural diff.
 - **vet-checked messages.** `must.Msgf("user %d", id)` keeps vet's
@@ -79,6 +80,23 @@ comes first and the bare name is the default case (`Contains` is the
 string one); `Not` sits directly on the predicate it negates, with
 `NoError` and `True`/`False` as the deliberate exceptions; `Empty` is
 containers-only — scalars belong to `Zero`.
+
+## Migrating from testify
+
+The argument order flips, and `Equal` is `==`: pointers compare by
+identity, `DeepEqual` compares what they point to. What testify covers
+with dedicated assertions, `DeepEqual` covers with go-cmp options
+(`cmpopts` is `github.com/google/go-cmp/cmp/cmpopts`).
+
+| testify | assert |
+| --- | --- |
+| `require.Equal(t, want, got)` | `must.Equal(t, got, want)` |
+| `require.Same(t, want, got)` | `must.Equal(t, got, want)` |
+| `require.EqualValues(t, 1, got)` | `must.Equal(t, int(got), 1)` |
+| `require.EqualError(t, err, "x")` | `must.ErrorEqual(t, err, "x")` |
+| `require.ElementsMatch(t, want, got)` | `must.DeepEqual(t, got, want, cmpopts.SortSlices(cmp.Less[int]))` |
+| `require.InDelta(t, want, got, 0.01)` | `must.DeepEqual(t, got, want, cmpopts.EquateApprox(0, 0.01))` |
+| `require.WithinDuration(t, want, got, time.Second)` | `must.DeepEqual(t, got, want, cmpopts.EquateApproxTime(time.Second))` |
 
 ## License
 
