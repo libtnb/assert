@@ -309,6 +309,22 @@ func SliceContains[E comparable](t TB, fatal bool, s []E, want E, msg []any) {
 	fail(t, fatal, msg, "element missing\nslice: %s\n want: %s", display(s), display(want))
 }
 
+func MapContains[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
+	t.Helper()
+	if _, ok := m[key]; ok {
+		return
+	}
+	fail(t, fatal, msg, "key missing\n map: %s\nwant: %s", display(m), display(key))
+}
+
+func NotMapContains[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
+	t.Helper()
+	if _, ok := m[key]; !ok {
+		return
+	}
+	fail(t, fatal, msg, "key present\n       map: %s\nunexpected: %s", display(m), display(key))
+}
+
 // Ordered reports got <op> bound, where ok is the evaluated comparison.
 func Ordered[T cmp.Ordered](t TB, fatal bool, ok bool, op string, got, bound T, msg []any) {
 	t.Helper()

@@ -151,6 +151,18 @@ func SliceContains[E comparable](t TB, s []E, want E, msgAndArgs ...any) {
 	verify.SliceContains(t, true, s, want, msgAndArgs)
 }
 
+// MapContains fails the test unless m has the key.
+func MapContains[M ~map[K]V, K comparable, V any](t TB, m M, key K, msgAndArgs ...any) {
+	t.Helper()
+	verify.MapContains(t, true, m, key, msgAndArgs)
+}
+
+// NotMapContains fails the test when m has the key.
+func NotMapContains[M ~map[K]V, K comparable, V any](t TB, m M, key K, msgAndArgs ...any) {
+	t.Helper()
+	verify.NotMapContains(t, true, m, key, msgAndArgs)
+}
+
 // Greater fails the test unless got > bound.
 func Greater[T cmp.Ordered](t TB, got, bound T, msgAndArgs ...any) {
 	t.Helper()
