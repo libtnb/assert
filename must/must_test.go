@@ -143,6 +143,7 @@ func TestErrors(t *testing.T) {
 	must.Error(t, base)
 	must.ErrorIs(t, wrapped, base)
 	must.ErrorContains(t, wrapped, "boom")
+	must.EqualError(t, base, "boom")
 
 	r := &recordTB{}
 	must.NoError(r, base)
@@ -265,7 +266,7 @@ func TestTwinsExportTheSameSurface(t *testing.T) {
 
 // failMust and failCheck run every assertion with failing inputs; keep the
 // two lists and count in lockstep.
-const failCount = 25
+const failCount = 26
 
 func failMust(t must.TB) {
 	e := errors.New("boom")
@@ -276,6 +277,7 @@ func failMust(t must.TB) {
 	must.Error(t, nil)
 	must.ErrorIs(t, e, errors.New("other"))
 	must.ErrorContains(t, e, "zap")
+	must.EqualError(t, e, "zap")
 	must.True(t, false)
 	must.False(t, true)
 	must.Nil(t, 1)
@@ -305,6 +307,7 @@ func failCheck(t check.TB) {
 	check.Error(t, nil)
 	check.ErrorIs(t, e, errors.New("other"))
 	check.ErrorContains(t, e, "zap")
+	check.EqualError(t, e, "zap")
 	check.True(t, false)
 	check.False(t, true)
 	check.Nil(t, 1)

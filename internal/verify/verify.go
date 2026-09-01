@@ -201,6 +201,18 @@ func ErrorContains(t TB, fatal bool, err error, substr string, msg []any) {
 	fail(t, fatal, msg, "error text misses substring\n err: %q\nwant: %q", err, substr)
 }
 
+func EqualError(t TB, fatal bool, err error, want string, msg []any) {
+	t.Helper()
+	if err == nil {
+		fail(t, fatal, msg, "expected the error %q, got nil", want)
+		return
+	}
+	if err.Error() == want {
+		return
+	}
+	fail(t, fatal, msg, "wrong error text\n got: %q\nwant: %q", err, want)
+}
+
 func True(t TB, fatal bool, v bool, msg []any) {
 	t.Helper()
 	if v {

@@ -83,6 +83,12 @@ func ErrorContains(t TB, err error, substr string, msgAndArgs ...any) {
 	verify.ErrorContains(t, true, err, substr, msgAndArgs)
 }
 
+// EqualError fails the test unless err is non-nil and its text equals want.
+func EqualError(t TB, err error, want string, msgAndArgs ...any) {
+	t.Helper()
+	verify.EqualError(t, true, err, want, msgAndArgs)
+}
+
 // True fails the test when v is false.
 func True(t TB, v bool, msgAndArgs ...any) {
 	t.Helper()

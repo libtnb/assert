@@ -66,7 +66,7 @@ Every decision below traces to a long-lived issue in an existing library:
   plain trailing values are space-joined verbatim.
 
 The full surface: `Equal` `NotEqual` `DeepEqual` `NoError` `Error`
-`ErrorIs` `ErrorAs` `ErrorContains` `True` `False` `Nil` `NotNil` `Zero`
+`ErrorIs` `ErrorAs` `ErrorContains` `EqualError` `True` `False` `Nil` `NotNil` `Zero`
 `NotZero` `Len` `Empty` `NotEmpty` `Contains` `NotContains`
 `SliceContains` `Greater` `GreaterOrEqual` `Less` `LessOrEqual`
 `Eventually` — identical in both packages.
