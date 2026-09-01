@@ -1,4 +1,4 @@
-// Package check provides the non-fatal twin of assert: a failed check
+// Package check provides the non-fatal twin of must: a failed check
 // marks the test as failed and lets it continue, like testify's assert.
 package check
 
@@ -12,9 +12,18 @@ import (
 	"github.com/libtnb/assert/internal/verify"
 )
 
-// TB is the subset of testing.TB the checks need. *testing.T and
+// TB is the subset of testing.TB the assertions need. *testing.T and
 // *testing.B satisfy it, and so can harnesses outside go test.
 type TB = verify.TB
+
+// Msg is a preformatted failure message for the msgAndArgs tail; plain
+// arguments are space-joined verbatim.
+type Msg = verify.Msg
+
+// Msgf formats a failure message with vet-checked printf semantics.
+func Msgf(format string, args ...any) Msg {
+	return verify.Msgf(format, args...)
+}
 
 // Equal marks the test failed unless got equals want: through the type's Equal
 // method when it has one, through == otherwise.

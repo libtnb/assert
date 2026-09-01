@@ -1,5 +1,5 @@
 module github.com/libtnb/assert
 
-go 1.27.0
+go 1.24
 
-require github.com/google/go-cmp v0.7.0 // indirect
+require github.com/google/go-cmp v0.7.0

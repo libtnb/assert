@@ -17,33 +17,39 @@ on [go-cmp](https://github.com/google/go-cmp).
 go get github.com/libtnb/assert
 ```
 
-Requires Go 1.27+.
+Requires Go 1.24+.
 
 ## Usage
 
 ```go
 import (
-	"github.com/libtnb/assert"       // fatal: failure stops the test (require)
+	"github.com/libtnb/assert/must"  // fatal: failure stops the test (require)
 	"github.com/libtnb/assert/check" // non-fatal: failure lets it continue (assert)
 )
 
 func TestOrder(t *testing.T) {
 	order, err := place(ctx, req)
-	assert.NoError(t, err)
-	assert.Equal(t, order.Amount, 1299)          // (got, want)
-	assert.DeepEqual(t, order.Items, wantItems)  // go-cmp diff on failure
+	must.NoError(t, err)
+	must.Equal(t, order.Amount, 1299)          // (got, want)
+	must.DeepEqual(t, order.Items, wantItems)  // go-cmp diff on failure
 
-	check.Equal(t, w.Code, http.StatusOK)        // keep going to see the body too
+	check.Equal(t, w.Code, http.StatusOK)      // keep going to see the body too
 	check.Contains(t, w.Body.String(), "alice")
 }
 ```
+
+`must`/`check` name the failure mode instead of overloading testify's
+`assert`, so muscle memory cannot misread which one halts.
 
 ## Design
 
 Every decision below traces to a long-lived issue in an existing library:
 
 - **`Equal[T comparable]`** — `int` vs `int64` fails at compile time, not
-  at runtime; testify's `EqualValues` patch is unnecessary.
+  at runtime; testify's `EqualValues` patch is unnecessary. Interface
+  arguments with uncomparable dynamic types (legal since Go 1.20) fail
+  with a hint instead of panicking, and long mismatches append a go-cmp
+  diff.
 - **An `Equal` method wins over `==`.** `time.Now()` compares equal to
   its database round-trip; the monotonic-clock trap (matryer/is#53) is
   designed out. `Zero` honors `IsZero` the same way (shoenig/test#181).
@@ -55,6 +61,9 @@ Every decision below traces to a long-lived issue in an existing library:
 - **Arguments read (got, want) everywhere** — one order, no per-function
   surprises (shoenig/test#67).
 - **No global state**: no `init`, no flag registration (matryer/is#17).
+- **`Msgf` keeps go vet honest.** A raw `...any` message tail blinds
+  vet's printf checks; `must.Msgf("id %d", id)` restores them, while
+  plain trailing values are space-joined verbatim.
 
 The full surface: `Equal` `NotEqual` `DeepEqual` `NoError` `Error`
 `ErrorIs` `ErrorAs` `ErrorContains` `True` `False` `Nil` `NotNil` `Zero`

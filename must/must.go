@@ -1,12 +1,12 @@
-// Package assert provides fatal, generics-first test assertions: a failed
+// Package must provides fatal, generics-first test assertions: a failed
 // assertion stops the test immediately, like testify's require. The
-// non-fatal twin lives in the check subpackage.
+// non-fatal twin lives in the sibling check package.
 //
 // Values are compared left to right as (got, want). Types that define
 // domain equality through an Equal method — time.Time, netip.Addr — are
 // compared through it, so monotonic-clock times compare the way the
 // standard library intends.
-package assert
+package must
 
 import (
 	"time"
@@ -21,6 +21,15 @@ import (
 // TB is the subset of testing.TB the assertions need. *testing.T and
 // *testing.B satisfy it, and so can harnesses outside go test.
 type TB = verify.TB
+
+// Msg is a preformatted failure message for the msgAndArgs tail; plain
+// arguments are space-joined verbatim.
+type Msg = verify.Msg
+
+// Msgf formats a failure message with vet-checked printf semantics.
+func Msgf(format string, args ...any) Msg {
+	return verify.Msgf(format, args...)
+}
 
 // Equal fails the test unless got equals want: through the type's Equal
 // method when it has one, through == otherwise.

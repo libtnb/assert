@@ -36,17 +36,22 @@ func fail(t TB, fatal bool, msg []any, format string, args ...any) {
 	t.Errorf("%s", s)
 }
 
-// message renders testify-style msgAndArgs: a lone value, or a format
-// string followed by its arguments.
+// Msg is a preformatted failure message; build one with Msgf so go vet
+// checks the format string.
+type Msg struct{ s string }
+
+// Msgf formats a failure message. Declaring the format parameter here is
+// what lets vet verify calls, unlike a raw ...any tail.
+func Msgf(format string, args ...any) Msg {
+	return Msg{s: fmt.Sprintf(format, args...)}
+}
+
+func (m Msg) String() string { return m.s }
+
+// message space-joins msgAndArgs; Msg values render preformatted.
 func message(msg []any) string {
-	switch {
-	case len(msg) == 0:
+	if len(msg) == 0 {
 		return ""
-	case len(msg) == 1:
-		return fmt.Sprintf("%v", msg[0])
-	}
-	if format, ok := msg[0].(string); ok {
-		return fmt.Sprintf(format, msg[1:]...)
 	}
 	return strings.TrimSuffix(fmt.Sprintln(msg...), "\n")
 }
@@ -75,17 +80,55 @@ func equal[T comparable](got, want T) bool {
 	return got == want
 }
 
+// safely guards predicates that can panic at runtime: since Go 1.20 an
+// interface type satisfies comparable, so == may compare uncomparable
+// dynamic types.
+func safely(pred func() bool) (ok bool, panicked string) {
+	defer func() {
+		if r := recover(); r != nil {
+			panicked = fmt.Sprint(r)
+		}
+	}()
+	return pred(), ""
+}
+
+const uncomparableHint = "use DeepEqual, or ErrorIs for errors, when dynamic types are uncomparable"
+
 func Equal[T comparable](t TB, fatal bool, got, want T, msg []any) {
 	t.Helper()
-	if equal(got, want) {
+	eq, panicked := safely(func() bool { return equal(got, want) })
+	if panicked != "" {
+		fail(t, fatal, msg, "cannot compare %T: %s\n%s", got, panicked, uncomparableHint)
 		return
 	}
-	fail(t, fatal, msg, "not equal\n%s", gotWant(got, want))
+	if eq {
+		return
+	}
+	fail(t, fatal, msg, "not equal\n%s%s", gotWant(got, want), failureDiff(got, want))
+}
+
+// failureDiff appends a go-cmp diff when the flat got/want lines are too
+// long to eyeball; the verdict itself never depends on it.
+func failureDiff(got, want any) string {
+	g, w := display(got), display(want)
+	if len(g)+len(w) < 80 && !strings.Contains(g, "\n") && !strings.Contains(w, "\n") {
+		return ""
+	}
+	diff, panicked := diffSafe(got, want, nil)
+	if panicked != "" || diff == "" {
+		return ""
+	}
+	return "\ndiff (-got +want):\n" + diff
 }
 
 func NotEqual[T comparable](t TB, fatal bool, got, want T, msg []any) {
 	t.Helper()
-	if !equal(got, want) {
+	eq, panicked := safely(func() bool { return equal(got, want) })
+	if panicked != "" {
+		fail(t, fatal, msg, "cannot compare %T: %s\n%s", got, panicked, uncomparableHint)
+		return
+	}
+	if !eq {
 		return
 	}
 	fail(t, fatal, msg, "values are equal\nboth: %s", display(got))
@@ -303,7 +346,12 @@ func NotContains(t TB, fatal bool, s, substr string, msg []any) {
 
 func SliceContains[E comparable](t TB, fatal bool, s []E, want E, msg []any) {
 	t.Helper()
-	if slices.Contains(s, want) {
+	found, panicked := safely(func() bool { return slices.Contains(s, want) })
+	if panicked != "" {
+		fail(t, fatal, msg, "cannot compare %T: %s\n%s", want, panicked, uncomparableHint)
+		return
+	}
+	if found {
 		return
 	}
 	fail(t, fatal, msg, "element missing\nslice: %s\n want: %s", display(s), display(want))
@@ -311,7 +359,12 @@ func SliceContains[E comparable](t TB, fatal bool, s []E, want E, msg []any) {
 
 func MapContains[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
 	t.Helper()
-	if _, ok := m[key]; ok {
+	found, panicked := safely(func() bool { _, ok := m[key]; return ok })
+	if panicked != "" {
+		fail(t, fatal, msg, "cannot compare %T: %s\n%s", key, panicked, uncomparableHint)
+		return
+	}
+	if found {
 		return
 	}
 	fail(t, fatal, msg, "key missing\n map: %s\nwant: %s", display(m), display(key))
@@ -319,7 +372,12 @@ func MapContains[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, 
 
 func NotMapContains[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
 	t.Helper()
-	if _, ok := m[key]; !ok {
+	found, panicked := safely(func() bool { _, ok := m[key]; return ok })
+	if panicked != "" {
+		fail(t, fatal, msg, "cannot compare %T: %s\n%s", key, panicked, uncomparableHint)
+		return
+	}
+	if !found {
 		return
 	}
 	fail(t, fatal, msg, "key present\n       map: %s\nunexpected: %s", display(m), display(key))
