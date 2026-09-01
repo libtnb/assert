@@ -10,7 +10,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -251,9 +250,11 @@ func TestPanics(t *testing.T) {
 	}
 }
 
-// TestTwinsExportTheSameSurface pins the hand-maintained check package to
-// must's export list, signatures included, and derives the number of
-// assertions the fail lists below have to drive.
+// TestTwinsExportTheSameSurface pins the hand-maintained check package
+// to must's export list. Signatures are compared by type, not source
+// text: parameter names, grouping and type-parameter names are free to
+// differ. It also derives the number of assertions the fail lists below
+// have to drive.
 func TestTwinsExportTheSameSurface(t *testing.T) {
 	exports := func(dir string) (sigs []string, assertions int) {
 		entries, err := os.ReadDir(dir)
@@ -274,12 +275,8 @@ func TestTwinsExportTheSameSurface(t *testing.T) {
 				if !ok || fn.Recv != nil || !fn.Name.IsExported() {
 					continue
 				}
-				var sig bytes.Buffer
-				if err := printer.Fprint(&sig, fset, fn.Type); err != nil {
-					t.Fatalf("print %s: %v", fn.Name.Name, err)
-				}
-				sigs = append(sigs, fn.Name.Name+" "+sig.String())
-				if fn.Type.Results == nil { // assertions return nothing; Msgf does
+				sigs = append(sigs, signatureOf(t, fset, fn))
+				if fn.Type.Results == nil { // assertions return nothing; helpers do
 					assertions++
 				}
 			}
@@ -290,12 +287,72 @@ func TestTwinsExportTheSameSurface(t *testing.T) {
 
 	mustSigs, mustAssertions := exports(".")
 	checkSigs, _ := exports("../check")
-	if len(mustSigs) == 0 || !slices.Equal(mustSigs, checkSigs) {
-		t.Fatalf("export surfaces differ\n must: %v\ncheck: %v", mustSigs, checkSigs)
+	if len(mustSigs) == 0 {
+		t.Fatal("no exports found")
+	}
+	for i, sig := range mustSigs {
+		other := "(missing)"
+		if i < len(checkSigs) {
+			other = checkSigs[i]
+		}
+		if sig != other {
+			t.Fatalf("surface differs at entry %d\n must: %s\ncheck: %s", i, sig, other)
+		}
+	}
+	if len(checkSigs) > len(mustSigs) {
+		t.Fatalf("check exports %d extra entries, first: %s", len(checkSigs)-len(mustSigs), checkSigs[len(mustSigs)])
 	}
 	if mustAssertions != failCount {
 		t.Fatalf("%d assertions exported but failMust/failCheck drive %d", mustAssertions, failCount)
 	}
+}
+
+// signatureOf renders a name-independent signature: type parameters are
+// alpha-renamed positionally and only the types of parameters and
+// results survive, each repeated per grouped name.
+func signatureOf(t *testing.T, fset *token.FileSet, fn *ast.FuncDecl) string {
+	t.Helper()
+
+	if tp := fn.Type.TypeParams; tp != nil {
+		rename := map[string]string{}
+		for _, f := range tp.List {
+			for _, n := range f.Names {
+				rename[n.Name] = fmt.Sprintf("TP%d", len(rename))
+			}
+		}
+		ast.Inspect(fn.Type, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				if r, ok := rename[id.Name]; ok {
+					id.Name = r
+				}
+			}
+			return true
+		})
+	}
+
+	typesOf := func(fl *ast.FieldList) []string {
+		if fl == nil {
+			return nil
+		}
+		var out []string
+		for _, f := range fl.List {
+			var b bytes.Buffer
+			if err := printer.Fprint(&b, fset, f.Type); err != nil {
+				t.Fatalf("print %s: %v", fn.Name.Name, err)
+			}
+			n := max(len(f.Names), 1) // unnamed still counts once
+			for i := 0; i < n; i++ {
+				out = append(out, b.String())
+			}
+		}
+		return out
+	}
+
+	return fmt.Sprintf("%s[%s](%s)(%s)",
+		fn.Name.Name,
+		strings.Join(typesOf(fn.Type.TypeParams), ", "),
+		strings.Join(typesOf(fn.Type.Params), ", "),
+		strings.Join(typesOf(fn.Type.Results), ", "))
 }
 
 // failMust and failCheck run every assertion with failing inputs; keep the
