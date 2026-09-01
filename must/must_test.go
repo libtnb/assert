@@ -1,10 +1,12 @@
 package must_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"os"
 	"path/filepath"
@@ -231,15 +233,15 @@ func TestEventually(t *testing.T) {
 }
 
 // TestTwinsExportTheSameSurface pins the hand-maintained check package to
-// must's export list.
+// must's export list, signatures included, and derives the number of
+// assertions the fail lists below have to drive.
 func TestTwinsExportTheSameSurface(t *testing.T) {
-	exports := func(dir string) []string {
+	exports := func(dir string) (sigs []string, assertions int) {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatalf("read %s: %v", dir, err)
 		}
 		fset := token.NewFileSet()
-		var names []string
 		for _, e := range entries {
 			if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 				continue
@@ -249,28 +251,41 @@ func TestTwinsExportTheSameSurface(t *testing.T) {
 				t.Fatalf("parse %s: %v", e.Name(), err)
 			}
 			for _, d := range f.Decls {
-				if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.IsExported() {
-					names = append(names, fn.Name.Name)
+				fn, ok := d.(*ast.FuncDecl)
+				if !ok || fn.Recv != nil || !fn.Name.IsExported() {
+					continue
+				}
+				var sig bytes.Buffer
+				if err := printer.Fprint(&sig, fset, fn.Type); err != nil {
+					t.Fatalf("print %s: %v", fn.Name.Name, err)
+				}
+				sigs = append(sigs, fn.Name.Name+" "+sig.String())
+				if fn.Type.Results == nil { // assertions return nothing; Msgf does
+					assertions++
 				}
 			}
 		}
-		sort.Strings(names)
-		return names
+		sort.Strings(sigs)
+		return sigs, assertions
 	}
 
-	mustFns, checkFns := exports("."), exports("../check")
-	if len(mustFns) == 0 || !slices.Equal(mustFns, checkFns) {
-		t.Fatalf("export surfaces differ\n must: %v\ncheck: %v", mustFns, checkFns)
+	mustSigs, mustAssertions := exports(".")
+	checkSigs, _ := exports("../check")
+	if len(mustSigs) == 0 || !slices.Equal(mustSigs, checkSigs) {
+		t.Fatalf("export surfaces differ\n must: %v\ncheck: %v", mustSigs, checkSigs)
+	}
+	if mustAssertions != failCount {
+		t.Fatalf("%d assertions exported but failMust/failCheck drive %d", mustAssertions, failCount)
 	}
 }
 
 // failMust and failCheck run every assertion with failing inputs; keep the
 // two lists and count in lockstep.
-const failCount = 26
+const failCount = 28
 
 func failMust(t must.TB) {
 	e := errors.New("boom")
-	must.Equal(t, 1, 2)
+	must.Equal(t, 1, 2, must.Msgf("id %d", 1))
 	must.NotEqual(t, 1, 1)
 	must.DeepEqual(t, []int{1}, []int{2})
 	must.NoError(t, e)
@@ -278,6 +293,8 @@ func failMust(t must.TB) {
 	must.ErrorIs(t, e, errors.New("other"))
 	must.ErrorContains(t, e, "zap")
 	must.EqualError(t, e, "zap")
+	must.ErrorAs(t, e, new(*customErr))
+	must.Eventually(t, func() bool { return false }, time.Millisecond, time.Millisecond)
 	must.True(t, false)
 	must.False(t, true)
 	must.Nil(t, 1)
@@ -300,7 +317,7 @@ func failMust(t must.TB) {
 
 func failCheck(t check.TB) {
 	e := errors.New("boom")
-	check.Equal(t, 1, 2)
+	check.Equal(t, 1, 2, check.Msgf("id %d", 1))
 	check.NotEqual(t, 1, 1)
 	check.DeepEqual(t, []int{1}, []int{2})
 	check.NoError(t, e)
@@ -308,6 +325,8 @@ func failCheck(t check.TB) {
 	check.ErrorIs(t, e, errors.New("other"))
 	check.ErrorContains(t, e, "zap")
 	check.EqualError(t, e, "zap")
+	check.ErrorAs(t, e, new(*customErr))
+	check.Eventually(t, func() bool { return false }, time.Millisecond, time.Millisecond)
 	check.True(t, false)
 	check.False(t, true)
 	check.Nil(t, 1)
