@@ -250,10 +250,8 @@ func TestPanics(t *testing.T) {
 	}
 }
 
-// TestTwinsExportTheSameSurface pins the hand-maintained check package
-// to must's export list. Signatures are compared by type, not source
-// text: parameter names, grouping and type-parameter names are free to
-// differ. It also pins the fail table below to the full assertion set.
+// TestTwinsExportTheSameSurface pins check to must's export list via
+// name-independent signatures, and the fail table to the assertion count.
 func TestTwinsExportTheSameSurface(t *testing.T) {
 	exports := func(dir string) (sigs []string, assertions int) {
 		entries, err := os.ReadDir(dir)
@@ -297,9 +295,8 @@ func TestTwinsExportTheSameSurface(t *testing.T) {
 	}
 }
 
-// signatureOf renders a name-independent signature: type parameters are
-// alpha-renamed positionally and only the types of parameters and
-// results survive, each repeated per grouped name.
+// signatureOf renders a name-independent signature: positional type
+// parameters, types only, grouped fields expanded.
 func signatureOf(fn *ast.FuncDecl) string {
 	if tp := fn.Type.TypeParams; tp != nil {
 		rename := map[string]string{}
@@ -340,8 +337,8 @@ func signatureOf(fn *ast.FuncDecl) string {
 		strings.Join(typesOf(fn.Type.Results), ", "))
 }
 
-// failTable drives every assertion with failing inputs in both packages;
-// each row pairs the must and check forms so they cannot drift apart.
+// failTable drives every assertion with failing inputs, one paired
+// must/check row each.
 var failTable = []struct {
 	m func(must.TB)
 	c func(check.TB)

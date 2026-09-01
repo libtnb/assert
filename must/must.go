@@ -240,8 +240,7 @@ func Tick(d time.Duration) EventuallyOption {
 }
 
 // Eventually polls cond on the calling goroutine until it returns true,
-// failing once the timeout elapses. The two knobs are typed options, so
-// they cannot be transposed.
+// failing once the timeout (default 1s, tick 10ms) elapses.
 func Eventually(t TB, cond func() bool, opts ...EventuallyOption) {
 	t.Helper()
 	verify.Eventually(t, true, cond, opts)

@@ -36,15 +36,15 @@ func fail(t TB, fatal bool, msg []any, format string, args ...any) {
 	t.Errorf("%s", s)
 }
 
-// Msg is a failure message built by Msgf; rendering waits for the
-// failure path, so successful assertions never pay for formatting.
+// Msg is a failure message built by Msgf; it renders only on the
+// failure path.
 type Msg struct {
 	format string
 	args   []any
 }
 
-// Msgf declares a failure message. Declaring the format parameter here
-// is what lets vet verify calls, unlike a raw ...any tail.
+// Msgf declares a failure message; the named format parameter keeps
+// vet's printf checks.
 func Msgf(format string, args ...any) Msg {
 	return Msg{format: format, args: args}
 }
@@ -84,10 +84,9 @@ func aligned(pairs ...string) string {
 	return b.String()
 }
 
-// equal is ==, unless T declares domain equality through an Equal method
-// (time.Time, netip.Addr, ...), which wins. The probe boxes a nil *T
-// first — that never allocates, and *T's method set contains T's — so
-// only types that can carry the method pay for boxing got itself.
+// equal is ==, unless T has an Equal method (time.Time, netip.Addr,
+// ...), which wins; the nil-*T probe keeps plain comparables
+// allocation-free.
 func equal[T comparable](got, want T) bool {
 	_, hasMethod := any((*T)(nil)).(interface{ Equal(T) bool })
 	if hasMethod || reflect.TypeOf((*T)(nil)).Elem().Kind() == reflect.Interface {
@@ -98,9 +97,8 @@ func equal[T comparable](got, want T) bool {
 	return got == want
 }
 
-// safely guards work that can panic at runtime: since Go 1.20 an
-// interface type satisfies comparable, so == may compare uncomparable
-// dynamic types, and go-cmp panics on unexported fields.
+// safely captures the panic from == on uncomparable dynamic types or
+// from go-cmp on unexported fields.
 func safely[R any](fn func() R) (v R, panicked string) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -112,9 +110,8 @@ func safely[R any](fn func() R) (v R, panicked string) {
 
 const uncomparableHint = "use DeepEqual, or ErrorIs for errors, when dynamic types are uncomparable"
 
-// failUncomparable reports a panic from comparing uncomparable dynamic
-// types; call it only when panicked is non-empty, so the success path
-// never boxes subject.
+// failUncomparable reports a comparison panic; call it only on failure
+// so the success path never boxes subject.
 func failUncomparable(t TB, fatal bool, msg []any, subject any, panicked string) {
 	t.Helper()
 	fail(t, fatal, msg, "cannot compare %T: %s\n%s", subject, panicked, uncomparableHint)
@@ -474,9 +471,8 @@ func LessOrEqual[T cmp.Ordered](t TB, fatal bool, got, bound T, msg []any) {
 	fail(t, fatal, msg, "expected %s <= %s", display(got), display(bound))
 }
 
-// recovered runs fn and returns its raw panic value, nil when it
-// completes. It stays separate from safely on purpose: Panics needs the
-// untouched value so even panic("") counts as a panic.
+// recovered returns fn's raw panic value (nil when it completes), raw
+// so Panics counts even panic("").
 func recovered(fn func()) (r any) {
 	defer func() { r = recover() }()
 	fn()
