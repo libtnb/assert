@@ -181,6 +181,14 @@ func ErrorIs(t TB, fatal bool, err, target error, msg []any) {
 	fail(t, fatal, msg, "error chain misses target\n   err: %v\ntarget: %v", err, target)
 }
 
+func ErrorNotIs(t TB, fatal bool, err, target error, msg []any) {
+	t.Helper()
+	if !errors.Is(err, target) {
+		return
+	}
+	fail(t, fatal, msg, "error chain unexpectedly reaches target\n   err: %v\ntarget: %v", err, target)
+}
+
 func ErrorAs(t TB, fatal bool, err error, target any, msg []any) {
 	t.Helper()
 	if errors.As(err, target) {
@@ -201,7 +209,7 @@ func ErrorContains(t TB, fatal bool, err error, substr string, msg []any) {
 	fail(t, fatal, msg, "error text misses substring\n err: %q\nwant: %q", err, substr)
 }
 
-func EqualError(t TB, fatal bool, err error, want string, msg []any) {
+func ErrorEqual(t TB, fatal bool, err error, want string, msg []any) {
 	t.Helper()
 	if err == nil {
 		fail(t, fatal, msg, "expected the error %q, got nil", want)
@@ -309,32 +317,29 @@ func Len(t TB, fatal bool, v any, want int, msg []any) {
 	fail(t, fatal, msg, "wrong length\n got: %d\nwant: %d\nvalue: %s", n, want, display(v))
 }
 
-// Empty accepts nil, zero-length containers and zero values.
+const notContainer = "%T is not a container; use Zero for scalar zero values"
+
 func Empty(t TB, fatal bool, v any, msg []any) {
 	t.Helper()
-	if n, ok := lengthOf(v); ok {
-		if n == 0 {
-			return
-		}
-		fail(t, fatal, msg, "not empty (len %d): %s", n, display(v))
+	n, ok := lengthOf(v)
+	if !ok {
+		fail(t, fatal, msg, notContainer, v)
 		return
 	}
-	if isNil(v) || isZero(v) {
+	if n == 0 {
 		return
 	}
-	fail(t, fatal, msg, "not empty: %s", display(v))
+	fail(t, fatal, msg, "not empty (len %d): %s", n, display(v))
 }
 
 func NotEmpty(t TB, fatal bool, v any, msg []any) {
 	t.Helper()
-	if n, ok := lengthOf(v); ok {
-		if n > 0 {
-			return
-		}
-		fail(t, fatal, msg, "expected a non-empty %T", v)
+	n, ok := lengthOf(v)
+	if !ok {
+		fail(t, fatal, msg, notContainer, v)
 		return
 	}
-	if !isNil(v) && !isZero(v) {
+	if n > 0 {
 		return
 	}
 	fail(t, fatal, msg, "expected a non-empty %T", v)
@@ -369,7 +374,7 @@ func SliceContains[E comparable](t TB, fatal bool, s []E, want E, msg []any) {
 	fail(t, fatal, msg, "element missing\nslice: %s\n want: %s", display(s), display(want))
 }
 
-func MapContains[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
+func MapContainsKey[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
 	t.Helper()
 	found, panicked := safely(func() bool { _, ok := m[key]; return ok })
 	if panicked != "" {
@@ -382,7 +387,7 @@ func MapContains[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, 
 	fail(t, fatal, msg, "key missing\n map: %s\nwant: %s", display(m), display(key))
 }
 
-func NotMapContains[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
+func MapNotContainsKey[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
 	t.Helper()
 	found, panicked := safely(func() bool { _, ok := m[key]; return ok })
 	if panicked != "" {
@@ -395,6 +400,19 @@ func NotMapContains[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key 
 	fail(t, fatal, msg, "key present\n       map: %s\nunexpected: %s", display(m), display(key))
 }
 
+func SliceNotContains[E comparable](t TB, fatal bool, s []E, want E, msg []any) {
+	t.Helper()
+	found, panicked := safely(func() bool { return slices.Contains(s, want) })
+	if panicked != "" {
+		fail(t, fatal, msg, "cannot compare %T: %s\n%s", want, panicked, uncomparableHint)
+		return
+	}
+	if !found {
+		return
+	}
+	fail(t, fatal, msg, "element present\n     slice: %s\nunexpected: %s", display(s), display(want))
+}
+
 // Ordered reports got <op> bound, where ok is the evaluated comparison.
 func Ordered[T cmp.Ordered](t TB, fatal bool, ok bool, op string, got, bound T, msg []any) {
 	t.Helper()
@@ -404,19 +422,60 @@ func Ordered[T cmp.Ordered](t TB, fatal bool, ok bool, op string, got, bound T, 
 	fail(t, fatal, msg, "expected %s %s %s", display(got), op, display(bound))
 }
 
-// Eventually polls cond every tick until it returns true or timeout
-// elapses. cond runs on the calling goroutine; a blocking cond blocks.
-func Eventually(t TB, fatal bool, cond func() bool, timeout, tick time.Duration, msg []any) {
+// recovered runs fn and returns its panic value, nil when it completes.
+func recovered(fn func()) (r any) {
+	defer func() { r = recover() }()
+	fn()
+	return nil
+}
+
+func Panics(t TB, fatal bool, fn func(), msg []any) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	if recovered(fn) != nil {
+		return
+	}
+	fail(t, fatal, msg, "the function did not panic")
+}
+
+func NotPanics(t TB, fatal bool, fn func(), msg []any) {
+	t.Helper()
+	if r := recovered(fn); r != nil {
+		fail(t, fatal, msg, "unexpected panic: %v", r)
+	}
+}
+
+// EventuallyOption tunes Eventually's polling.
+type EventuallyOption func(*polling)
+
+type polling struct{ timeout, tick time.Duration }
+
+// Timeout bounds the whole wait; the default is one second.
+func Timeout(d time.Duration) EventuallyOption {
+	return func(p *polling) { p.timeout = d }
+}
+
+// Tick sets the polling interval; the default is ten milliseconds.
+func Tick(d time.Duration) EventuallyOption {
+	return func(p *polling) { p.tick = d }
+}
+
+// Eventually polls cond until it returns true or the timeout elapses.
+// cond runs on the calling goroutine; a blocking cond blocks.
+func Eventually(t TB, fatal bool, cond func() bool, opts []EventuallyOption) {
+	t.Helper()
+	p := polling{timeout: time.Second, tick: 10 * time.Millisecond}
+	for _, o := range opts {
+		o(&p)
+	}
+	deadline := time.Now().Add(p.timeout)
 	for {
 		if cond() {
 			return
 		}
 		if time.Now().After(deadline) {
-			fail(t, fatal, msg, "condition not met within %v", timeout)
+			fail(t, fatal, nil, "condition not met within %v", p.timeout)
 			return
 		}
-		time.Sleep(tick)
+		time.Sleep(p.tick)
 	}
 }

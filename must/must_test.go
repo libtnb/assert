@@ -145,7 +145,8 @@ func TestErrors(t *testing.T) {
 	must.Error(t, base)
 	must.ErrorIs(t, wrapped, base)
 	must.ErrorContains(t, wrapped, "boom")
-	must.EqualError(t, base, "boom")
+	must.ErrorEqual(t, base, "boom")
+	must.ErrorNotIs(t, base, errors.New("other"))
 
 	r := &recordTB{}
 	must.NoError(r, base)
@@ -194,8 +195,15 @@ func TestContainersAndStrings(t *testing.T) {
 	must.Contains(t, "hello world", "world")
 	must.NotContains(t, "hello", "bye")
 	must.SliceContains(t, []int{1, 2, 3}, 2)
-	must.MapContains(t, map[string]int{"a": 1}, "a")
-	must.NotMapContains(t, map[string]int{"a": 1}, "b")
+	must.SliceNotContains(t, []int{1, 2, 3}, 9)
+	must.MapContainsKey(t, map[string]int{"a": 1}, "a")
+	must.MapNotContainsKey(t, map[string]int{"a": 1}, "b")
+
+	r0 := &recordTB{}
+	must.Empty(r0, 0) // scalars are Zero's job
+	if got := lastFatal(t, r0); !strings.Contains(got, "use Zero") {
+		t.Fatalf("container hint missing: %q", got)
+	}
 
 	r := &recordTB{}
 	must.Len(r, []int{1}, 3)
@@ -223,12 +231,23 @@ func TestOrdered(t *testing.T) {
 
 func TestEventually(t *testing.T) {
 	n := 0
-	must.Eventually(t, func() bool { n++; return n >= 3 }, time.Second, time.Millisecond)
+	must.Eventually(t, func() bool { n++; return n >= 3 }, must.Tick(time.Millisecond))
 
 	r := &recordTB{}
-	must.Eventually(r, func() bool { return false }, 10*time.Millisecond, time.Millisecond)
+	must.Eventually(r, func() bool { return false }, must.Timeout(10*time.Millisecond), must.Tick(time.Millisecond))
 	if got := lastFatal(t, r); !strings.Contains(got, "condition not met") {
 		t.Fatalf("unexpected output: %q", got)
+	}
+}
+
+func TestPanics(t *testing.T) {
+	must.Panics(t, func() { panic("boom") })
+	must.NotPanics(t, func() {})
+
+	r := &recordTB{}
+	must.NotPanics(r, func() { panic("boom") })
+	if got := lastFatal(t, r); !strings.Contains(got, "boom") {
+		t.Fatalf("panic value missing: %q", got)
 	}
 }
 
@@ -281,7 +300,7 @@ func TestTwinsExportTheSameSurface(t *testing.T) {
 
 // failMust and failCheck run every assertion with failing inputs; keep the
 // two lists and count in lockstep.
-const failCount = 28
+const failCount = 32
 
 func failMust(t must.TB) {
 	e := errors.New("boom")
@@ -292,9 +311,12 @@ func failMust(t must.TB) {
 	must.Error(t, nil)
 	must.ErrorIs(t, e, errors.New("other"))
 	must.ErrorContains(t, e, "zap")
-	must.EqualError(t, e, "zap")
+	must.ErrorEqual(t, e, "zap")
+	must.ErrorNotIs(t, e, e)
 	must.ErrorAs(t, e, new(*customErr))
-	must.Eventually(t, func() bool { return false }, time.Millisecond, time.Millisecond)
+	must.Eventually(t, func() bool { return false }, must.Timeout(time.Millisecond), must.Tick(time.Millisecond))
+	must.Panics(t, func() {})
+	must.NotPanics(t, func() { panic("x") })
 	must.True(t, false)
 	must.False(t, true)
 	must.Nil(t, 1)
@@ -307,8 +329,9 @@ func failMust(t must.TB) {
 	must.Contains(t, "abc", "z")
 	must.NotContains(t, "abc", "b")
 	must.SliceContains(t, []int{1}, 2)
-	must.MapContains(t, map[string]int{}, "a")
-	must.NotMapContains(t, map[string]int{"a": 1}, "a")
+	must.SliceNotContains(t, []int{1}, 1)
+	must.MapContainsKey(t, map[string]int{}, "a")
+	must.MapNotContainsKey(t, map[string]int{"a": 1}, "a")
 	must.Greater(t, 1, 2)
 	must.GreaterOrEqual(t, 1, 2)
 	must.Less(t, 2, 1)
@@ -324,9 +347,12 @@ func failCheck(t check.TB) {
 	check.Error(t, nil)
 	check.ErrorIs(t, e, errors.New("other"))
 	check.ErrorContains(t, e, "zap")
-	check.EqualError(t, e, "zap")
+	check.ErrorEqual(t, e, "zap")
+	check.ErrorNotIs(t, e, e)
 	check.ErrorAs(t, e, new(*customErr))
-	check.Eventually(t, func() bool { return false }, time.Millisecond, time.Millisecond)
+	check.Eventually(t, func() bool { return false }, check.Timeout(time.Millisecond), check.Tick(time.Millisecond))
+	check.Panics(t, func() {})
+	check.NotPanics(t, func() { panic("x") })
 	check.True(t, false)
 	check.False(t, true)
 	check.Nil(t, 1)
@@ -339,8 +365,9 @@ func failCheck(t check.TB) {
 	check.Contains(t, "abc", "z")
 	check.NotContains(t, "abc", "b")
 	check.SliceContains(t, []int{1}, 2)
-	check.MapContains(t, map[string]int{}, "a")
-	check.NotMapContains(t, map[string]int{"a": 1}, "a")
+	check.SliceNotContains(t, []int{1}, 1)
+	check.MapContainsKey(t, map[string]int{}, "a")
+	check.MapNotContainsKey(t, map[string]int{"a": 1}, "a")
 	check.Greater(t, 1, 2)
 	check.GreaterOrEqual(t, 1, 2)
 	check.Less(t, 2, 1)

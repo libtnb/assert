@@ -70,6 +70,12 @@ func ErrorIs(t TB, err, target error, msgAndArgs ...any) {
 	verify.ErrorIs(t, true, err, target, msgAndArgs)
 }
 
+// ErrorNotIs fails the test when errors.Is(err, target).
+func ErrorNotIs(t TB, err, target error, msgAndArgs ...any) {
+	t.Helper()
+	verify.ErrorNotIs(t, true, err, target, msgAndArgs)
+}
+
 // ErrorAs fails the test unless errors.As(err, target).
 func ErrorAs(t TB, err error, target any, msgAndArgs ...any) {
 	t.Helper()
@@ -83,10 +89,10 @@ func ErrorContains(t TB, err error, substr string, msgAndArgs ...any) {
 	verify.ErrorContains(t, true, err, substr, msgAndArgs)
 }
 
-// EqualError fails the test unless err is non-nil and its text equals want.
-func EqualError(t TB, err error, want string, msgAndArgs ...any) {
+// ErrorEqual fails the test unless err is non-nil and its text equals want.
+func ErrorEqual(t TB, err error, want string, msgAndArgs ...any) {
 	t.Helper()
-	verify.EqualError(t, true, err, want, msgAndArgs)
+	verify.ErrorEqual(t, true, err, want, msgAndArgs)
 }
 
 // True fails the test when v is false.
@@ -134,15 +140,15 @@ func Len(t TB, v any, want int, msgAndArgs ...any) {
 	verify.Len(t, true, v, want, msgAndArgs)
 }
 
-// Empty fails the test unless v is nil, has length zero, or is its
-// type's zero value.
+// Empty fails the test unless v is a zero-length string, slice, array,
+// map or channel; scalars belong to Zero.
 func Empty(t TB, v any, msgAndArgs ...any) {
 	t.Helper()
 	verify.Empty(t, true, v, msgAndArgs)
 }
 
-// NotEmpty fails the test when v is nil, has length zero, or is its
-// type's zero value.
+// NotEmpty fails the test unless v is a non-empty string, slice, array,
+// map or channel; scalars belong to NotZero.
 func NotEmpty(t TB, v any, msgAndArgs ...any) {
 	t.Helper()
 	verify.NotEmpty(t, true, v, msgAndArgs)
@@ -166,16 +172,22 @@ func SliceContains[E comparable](t TB, s []E, want E, msgAndArgs ...any) {
 	verify.SliceContains(t, true, s, want, msgAndArgs)
 }
 
-// MapContains fails the test unless m has the key.
-func MapContains[M ~map[K]V, K comparable, V any](t TB, m M, key K, msgAndArgs ...any) {
+// SliceNotContains fails the test when s contains want.
+func SliceNotContains[E comparable](t TB, s []E, want E, msgAndArgs ...any) {
 	t.Helper()
-	verify.MapContains(t, true, m, key, msgAndArgs)
+	verify.SliceNotContains(t, true, s, want, msgAndArgs)
 }
 
-// NotMapContains fails the test when m has the key.
-func NotMapContains[M ~map[K]V, K comparable, V any](t TB, m M, key K, msgAndArgs ...any) {
+// MapContainsKey fails the test unless m has the key.
+func MapContainsKey[M ~map[K]V, K comparable, V any](t TB, m M, key K, msgAndArgs ...any) {
 	t.Helper()
-	verify.NotMapContains(t, true, m, key, msgAndArgs)
+	verify.MapContainsKey(t, true, m, key, msgAndArgs)
+}
+
+// MapNotContainsKey fails the test when m has the key.
+func MapNotContainsKey[M ~map[K]V, K comparable, V any](t TB, m M, key K, msgAndArgs ...any) {
+	t.Helper()
+	verify.MapNotContainsKey(t, true, m, key, msgAndArgs)
 }
 
 // Greater fails the test unless got > bound.
@@ -202,9 +214,36 @@ func LessOrEqual[T cmp.Ordered](t TB, got, bound T, msgAndArgs ...any) {
 	verify.Ordered(t, true, got <= bound, "<=", got, bound, msgAndArgs)
 }
 
-// Eventually polls cond every tick on the calling goroutine and fails
-// the test when it is still false after timeout.
-func Eventually(t TB, cond func() bool, timeout, tick time.Duration, msgAndArgs ...any) {
+// Panics fails the test unless fn panics.
+func Panics(t TB, fn func(), msgAndArgs ...any) {
 	t.Helper()
-	verify.Eventually(t, true, cond, timeout, tick, msgAndArgs)
+	verify.Panics(t, true, fn, msgAndArgs)
+}
+
+// NotPanics fails the test when fn panics.
+func NotPanics(t TB, fn func(), msgAndArgs ...any) {
+	t.Helper()
+	verify.NotPanics(t, true, fn, msgAndArgs)
+}
+
+// EventuallyOption tunes Eventually's polling.
+type EventuallyOption = verify.EventuallyOption
+
+// Timeout bounds Eventually's whole wait; the default is one second.
+func Timeout(d time.Duration) EventuallyOption {
+	return verify.Timeout(d)
+}
+
+// Tick sets Eventually's polling interval; the default is ten
+// milliseconds.
+func Tick(d time.Duration) EventuallyOption {
+	return verify.Tick(d)
+}
+
+// Eventually polls cond on the calling goroutine until it returns true,
+// failing once the timeout elapses. The two knobs are typed options, so
+// they cannot be transposed.
+func Eventually(t TB, cond func() bool, opts ...EventuallyOption) {
+	t.Helper()
+	verify.Eventually(t, true, cond, opts)
 }
