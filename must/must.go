@@ -9,9 +9,8 @@
 package must
 
 import (
-	"time"
-
 	"cmp"
+	"time"
 
 	gocmp "github.com/google/go-cmp/cmp"
 
@@ -193,25 +192,25 @@ func MapNotContainsKey[M ~map[K]V, K comparable, V any](t TB, m M, key K, msgAnd
 // Greater fails the test unless got > bound.
 func Greater[T cmp.Ordered](t TB, got, bound T, msgAndArgs ...any) {
 	t.Helper()
-	verify.Ordered(t, true, got > bound, ">", got, bound, msgAndArgs)
+	verify.Greater(t, true, got, bound, msgAndArgs)
 }
 
 // GreaterOrEqual fails the test unless got >= bound.
 func GreaterOrEqual[T cmp.Ordered](t TB, got, bound T, msgAndArgs ...any) {
 	t.Helper()
-	verify.Ordered(t, true, got >= bound, ">=", got, bound, msgAndArgs)
+	verify.GreaterOrEqual(t, true, got, bound, msgAndArgs)
 }
 
 // Less fails the test unless got < bound.
 func Less[T cmp.Ordered](t TB, got, bound T, msgAndArgs ...any) {
 	t.Helper()
-	verify.Ordered(t, true, got < bound, "<", got, bound, msgAndArgs)
+	verify.Less(t, true, got, bound, msgAndArgs)
 }
 
 // LessOrEqual fails the test unless got <= bound.
 func LessOrEqual[T cmp.Ordered](t TB, got, bound T, msgAndArgs ...any) {
 	t.Helper()
-	verify.Ordered(t, true, got <= bound, "<=", got, bound, msgAndArgs)
+	verify.LessOrEqual(t, true, got, bound, msgAndArgs)
 }
 
 // Panics fails the test unless fn panics.

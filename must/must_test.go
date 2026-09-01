@@ -1,20 +1,20 @@
 package must_test
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
-	"go/printer"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/libtnb/assert/check"
@@ -229,7 +229,7 @@ func TestOrdered(t *testing.T) {
 }
 
 func TestEventually(t *testing.T) {
-	n := 0
+	var n int
 	must.Eventually(t, func() bool { n++; return n >= 3 }, must.Tick(time.Millisecond))
 
 	r := &recordTB{}
@@ -253,8 +253,7 @@ func TestPanics(t *testing.T) {
 // TestTwinsExportTheSameSurface pins the hand-maintained check package
 // to must's export list. Signatures are compared by type, not source
 // text: parameter names, grouping and type-parameter names are free to
-// differ. It also derives the number of assertions the fail lists below
-// have to drive.
+// differ. It also pins the fail table below to the full assertion set.
 func TestTwinsExportTheSameSurface(t *testing.T) {
 	exports := func(dir string) (sigs []string, assertions int) {
 		entries, err := os.ReadDir(dir)
@@ -275,13 +274,13 @@ func TestTwinsExportTheSameSurface(t *testing.T) {
 				if !ok || fn.Recv != nil || !fn.Name.IsExported() {
 					continue
 				}
-				sigs = append(sigs, signatureOf(t, fset, fn))
+				sigs = append(sigs, signatureOf(fn))
 				if fn.Type.Results == nil { // assertions return nothing; helpers do
 					assertions++
 				}
 			}
 		}
-		sort.Strings(sigs)
+		slices.Sort(sigs)
 		return sigs, assertions
 	}
 
@@ -290,29 +289,18 @@ func TestTwinsExportTheSameSurface(t *testing.T) {
 	if len(mustSigs) == 0 {
 		t.Fatal("no exports found")
 	}
-	for i, sig := range mustSigs {
-		other := "(missing)"
-		if i < len(checkSigs) {
-			other = checkSigs[i]
-		}
-		if sig != other {
-			t.Fatalf("surface differs at entry %d\n must: %s\ncheck: %s", i, sig, other)
-		}
+	if diff := gocmp.Diff(mustSigs, checkSigs); diff != "" {
+		t.Fatalf("export surfaces differ (-must +check):\n%s", diff)
 	}
-	if len(checkSigs) > len(mustSigs) {
-		t.Fatalf("check exports %d extra entries, first: %s", len(checkSigs)-len(mustSigs), checkSigs[len(mustSigs)])
-	}
-	if mustAssertions != failCount {
-		t.Fatalf("%d assertions exported but failMust/failCheck drive %d", mustAssertions, failCount)
+	if mustAssertions != len(failTable) {
+		t.Fatalf("%d assertions exported but the fail table drives %d", mustAssertions, len(failTable))
 	}
 }
 
 // signatureOf renders a name-independent signature: type parameters are
 // alpha-renamed positionally and only the types of parameters and
 // results survive, each repeated per grouped name.
-func signatureOf(t *testing.T, fset *token.FileSet, fn *ast.FuncDecl) string {
-	t.Helper()
-
+func signatureOf(fn *ast.FuncDecl) string {
 	if tp := fn.Type.TypeParams; tp != nil {
 		rename := map[string]string{}
 		for _, f := range tp.List {
@@ -336,13 +324,10 @@ func signatureOf(t *testing.T, fset *token.FileSet, fn *ast.FuncDecl) string {
 		}
 		var out []string
 		for _, f := range fl.List {
-			var b bytes.Buffer
-			if err := printer.Fprint(&b, fset, f.Type); err != nil {
-				t.Fatalf("print %s: %v", fn.Name.Name, err)
-			}
+			expr := types.ExprString(f.Type)
 			n := max(len(f.Names), 1) // unnamed still counts once
 			for i := 0; i < n; i++ {
-				out = append(out, b.String())
+				out = append(out, expr)
 			}
 		}
 		return out
@@ -355,94 +340,71 @@ func signatureOf(t *testing.T, fset *token.FileSet, fn *ast.FuncDecl) string {
 		strings.Join(typesOf(fn.Type.Results), ", "))
 }
 
-// failMust and failCheck run every assertion with failing inputs; keep the
-// two lists and count in lockstep.
-const failCount = 32
-
-func failMust(t must.TB) {
-	e := errors.New("boom")
-	must.Equal(t, 1, 2, must.Msgf("id %d", 1))
-	must.NotEqual(t, 1, 1)
-	must.DeepEqual(t, []int{1}, []int{2})
-	must.NoError(t, e)
-	must.Error(t, nil)
-	must.ErrorIs(t, e, errors.New("other"))
-	must.ErrorContains(t, e, "zap")
-	must.ErrorEqual(t, e, "zap")
-	must.ErrorNotIs(t, e, e)
-	must.ErrorAs(t, e, new(*customErr))
-	must.Eventually(t, func() bool { return false }, must.Timeout(time.Millisecond), must.Tick(time.Millisecond))
-	must.Panics(t, func() {})
-	must.NotPanics(t, func() { panic("x") })
-	must.True(t, false)
-	must.False(t, true)
-	must.Nil(t, 1)
-	must.NotNil(t, nil)
-	must.Zero(t, 1)
-	must.NotZero(t, 0)
-	must.Len(t, []int{1}, 2)
-	must.Empty(t, []int{1})
-	must.NotEmpty(t, []int{})
-	must.Contains(t, "abc", "z")
-	must.NotContains(t, "abc", "b")
-	must.SliceContains(t, []int{1}, 2)
-	must.SliceNotContains(t, []int{1}, 1)
-	must.MapContainsKey(t, map[string]int{}, "a")
-	must.MapNotContainsKey(t, map[string]int{"a": 1}, "a")
-	must.Greater(t, 1, 2)
-	must.GreaterOrEqual(t, 1, 2)
-	must.Less(t, 2, 1)
-	must.LessOrEqual(t, 2, 1)
+// failTable drives every assertion with failing inputs in both packages;
+// each row pairs the must and check forms so they cannot drift apart.
+var failTable = []struct {
+	m func(must.TB)
+	c func(check.TB)
+}{
+	{func(t must.TB) { must.Equal(t, 1, 2, must.Msgf("id %d", 1)) }, func(t check.TB) { check.Equal(t, 1, 2, check.Msgf("id %d", 1)) }},
+	{func(t must.TB) { must.NotEqual(t, 1, 1) }, func(t check.TB) { check.NotEqual(t, 1, 1) }},
+	{func(t must.TB) { must.DeepEqual(t, []int{1}, []int{2}) }, func(t check.TB) { check.DeepEqual(t, []int{1}, []int{2}) }},
+	{func(t must.TB) { must.NoError(t, errBoom) }, func(t check.TB) { check.NoError(t, errBoom) }},
+	{func(t must.TB) { must.Error(t, nil) }, func(t check.TB) { check.Error(t, nil) }},
+	{func(t must.TB) { must.ErrorIs(t, errBoom, errors.New("other")) }, func(t check.TB) { check.ErrorIs(t, errBoom, errors.New("other")) }},
+	{func(t must.TB) { must.ErrorNotIs(t, errBoom, errBoom) }, func(t check.TB) { check.ErrorNotIs(t, errBoom, errBoom) }},
+	{func(t must.TB) { must.ErrorAs(t, errBoom, new(*customErr)) }, func(t check.TB) { check.ErrorAs(t, errBoom, new(*customErr)) }},
+	{func(t must.TB) { must.ErrorContains(t, errBoom, "zap") }, func(t check.TB) { check.ErrorContains(t, errBoom, "zap") }},
+	{func(t must.TB) { must.ErrorEqual(t, errBoom, "zap") }, func(t check.TB) { check.ErrorEqual(t, errBoom, "zap") }},
+	{func(t must.TB) { must.True(t, false) }, func(t check.TB) { check.True(t, false) }},
+	{func(t must.TB) { must.False(t, true) }, func(t check.TB) { check.False(t, true) }},
+	{func(t must.TB) { must.Nil(t, 1) }, func(t check.TB) { check.Nil(t, 1) }},
+	{func(t must.TB) { must.NotNil(t, nil) }, func(t check.TB) { check.NotNil(t, nil) }},
+	{func(t must.TB) { must.Zero(t, 1) }, func(t check.TB) { check.Zero(t, 1) }},
+	{func(t must.TB) { must.NotZero(t, 0) }, func(t check.TB) { check.NotZero(t, 0) }},
+	{func(t must.TB) { must.Len(t, []int{1}, 2) }, func(t check.TB) { check.Len(t, []int{1}, 2) }},
+	{func(t must.TB) { must.Empty(t, []int{1}) }, func(t check.TB) { check.Empty(t, []int{1}) }},
+	{func(t must.TB) { must.NotEmpty(t, []int{}) }, func(t check.TB) { check.NotEmpty(t, []int{}) }},
+	{func(t must.TB) { must.Contains(t, "abc", "z") }, func(t check.TB) { check.Contains(t, "abc", "z") }},
+	{func(t must.TB) { must.NotContains(t, "abc", "b") }, func(t check.TB) { check.NotContains(t, "abc", "b") }},
+	{func(t must.TB) { must.SliceContains(t, []int{1}, 2) }, func(t check.TB) { check.SliceContains(t, []int{1}, 2) }},
+	{func(t must.TB) { must.SliceNotContains(t, []int{1}, 1) }, func(t check.TB) { check.SliceNotContains(t, []int{1}, 1) }},
+	{func(t must.TB) { must.MapContainsKey(t, map[string]int{}, "a") }, func(t check.TB) { check.MapContainsKey(t, map[string]int{}, "a") }},
+	{func(t must.TB) { must.MapNotContainsKey(t, map[string]int{"a": 1}, "a") }, func(t check.TB) { check.MapNotContainsKey(t, map[string]int{"a": 1}, "a") }},
+	{func(t must.TB) { must.Greater(t, 1, 2) }, func(t check.TB) { check.Greater(t, 1, 2) }},
+	{func(t must.TB) { must.GreaterOrEqual(t, 1, 2) }, func(t check.TB) { check.GreaterOrEqual(t, 1, 2) }},
+	{func(t must.TB) { must.Less(t, 2, 1) }, func(t check.TB) { check.Less(t, 2, 1) }},
+	{func(t must.TB) { must.LessOrEqual(t, 2, 1) }, func(t check.TB) { check.LessOrEqual(t, 2, 1) }},
+	{func(t must.TB) { must.Panics(t, func() {}) }, func(t check.TB) { check.Panics(t, func() {}) }},
+	{func(t must.TB) { must.NotPanics(t, func() { panic("x") }) }, func(t check.TB) { check.NotPanics(t, func() { panic("x") }) }},
+	{
+		func(t must.TB) {
+			must.Eventually(t, func() bool { return false }, must.Timeout(time.Millisecond), must.Tick(time.Millisecond))
+		},
+		func(t check.TB) {
+			check.Eventually(t, func() bool { return false }, check.Timeout(time.Millisecond), check.Tick(time.Millisecond))
+		},
+	},
 }
 
-func failCheck(t check.TB) {
-	e := errors.New("boom")
-	check.Equal(t, 1, 2, check.Msgf("id %d", 1))
-	check.NotEqual(t, 1, 1)
-	check.DeepEqual(t, []int{1}, []int{2})
-	check.NoError(t, e)
-	check.Error(t, nil)
-	check.ErrorIs(t, e, errors.New("other"))
-	check.ErrorContains(t, e, "zap")
-	check.ErrorEqual(t, e, "zap")
-	check.ErrorNotIs(t, e, e)
-	check.ErrorAs(t, e, new(*customErr))
-	check.Eventually(t, func() bool { return false }, check.Timeout(time.Millisecond), check.Tick(time.Millisecond))
-	check.Panics(t, func() {})
-	check.NotPanics(t, func() { panic("x") })
-	check.True(t, false)
-	check.False(t, true)
-	check.Nil(t, 1)
-	check.NotNil(t, nil)
-	check.Zero(t, 1)
-	check.NotZero(t, 0)
-	check.Len(t, []int{1}, 2)
-	check.Empty(t, []int{1})
-	check.NotEmpty(t, []int{})
-	check.Contains(t, "abc", "z")
-	check.NotContains(t, "abc", "b")
-	check.SliceContains(t, []int{1}, 2)
-	check.SliceNotContains(t, []int{1}, 1)
-	check.MapContainsKey(t, map[string]int{}, "a")
-	check.MapNotContainsKey(t, map[string]int{"a": 1}, "a")
-	check.Greater(t, 1, 2)
-	check.GreaterOrEqual(t, 1, 2)
-	check.Less(t, 2, 1)
-	check.LessOrEqual(t, 2, 1)
-}
+var errBoom = errors.New("boom")
 
 func TestMustFailsThroughFatalf(t *testing.T) {
 	r := &recordTB{}
-	failMust(r)
-	if len(r.fatals) != failCount || len(r.errs) != 0 {
-		t.Fatalf("want %d fatals and no errs, got fatals=%d errs=%d", failCount, len(r.fatals), len(r.errs))
+	for _, row := range failTable {
+		row.m(r)
+	}
+	if len(r.fatals) != len(failTable) || len(r.errs) != 0 {
+		t.Fatalf("want %d fatals and no errs, got fatals=%d errs=%d", len(failTable), len(r.fatals), len(r.errs))
 	}
 }
 
 func TestCheckFailsThroughErrorf(t *testing.T) {
 	r := &recordTB{}
-	failCheck(r)
-	if len(r.errs) != failCount || len(r.fatals) != 0 {
-		t.Fatalf("want %d errs and no fatals, got errs=%d fatals=%d", failCount, len(r.errs), len(r.fatals))
+	for _, row := range failTable {
+		row.c(r)
+	}
+	if len(r.errs) != len(failTable) || len(r.fatals) != 0 {
+		t.Fatalf("want %d errs and no fatals, got errs=%d fatals=%d", len(failTable), len(r.errs), len(r.fatals))
 	}
 }

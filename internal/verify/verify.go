@@ -1,4 +1,4 @@
-// Package verify implements the assertions shared by assert and its
+// Package verify implements the assertions shared by must and its
 // non-fatal twin check; fatal selects between Fatalf and Errorf.
 package verify
 
@@ -36,19 +36,22 @@ func fail(t TB, fatal bool, msg []any, format string, args ...any) {
 	t.Errorf("%s", s)
 }
 
-// Msg is a preformatted failure message; build one with Msgf so go vet
-// checks the format string.
-type Msg struct{ s string }
-
-// Msgf formats a failure message. Declaring the format parameter here is
-// what lets vet verify calls, unlike a raw ...any tail.
-func Msgf(format string, args ...any) Msg {
-	return Msg{s: fmt.Sprintf(format, args...)}
+// Msg is a failure message built by Msgf; rendering waits for the
+// failure path, so successful assertions never pay for formatting.
+type Msg struct {
+	format string
+	args   []any
 }
 
-func (m Msg) String() string { return m.s }
+// Msgf declares a failure message. Declaring the format parameter here
+// is what lets vet verify calls, unlike a raw ...any tail.
+func Msgf(format string, args ...any) Msg {
+	return Msg{format: format, args: args}
+}
 
-// message space-joins msgAndArgs; Msg values render preformatted.
+func (m Msg) String() string { return fmt.Sprintf(m.format, m.args...) }
+
+// message space-joins msgAndArgs; Msg values render on demand.
 func message(msg []any) string {
 	if len(msg) == 0 {
 		return ""
@@ -58,63 +61,88 @@ func message(msg []any) string {
 
 // display renders one value for failure output.
 func display(v any) string {
-	switch s := v.(type) {
-	case string:
-		return fmt.Sprintf("%q", s)
-	case []byte:
-		return fmt.Sprintf("%q", s)
+	switch v.(type) {
+	case string, []byte:
+		return fmt.Sprintf("%q", v)
 	}
 	return fmt.Sprintf("%#v", v)
 }
 
-func gotWant(got, want any) string {
-	return fmt.Sprintf(" got: %s\nwant: %s", display(got), display(want))
+// aligned renders label/value pairs with the colons lined up.
+func aligned(pairs ...string) string {
+	width := 0
+	for i := 0; i < len(pairs); i += 2 {
+		width = max(width, len(pairs[i]))
+	}
+	var b strings.Builder
+	for i := 0; i < len(pairs); i += 2 {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		fmt.Fprintf(&b, "%*s: %s", width, pairs[i], pairs[i+1])
+	}
+	return b.String()
 }
 
 // equal is ==, unless T declares domain equality through an Equal method
-// (time.Time, netip.Addr, ...), which wins.
+// (time.Time, netip.Addr, ...), which wins. The probe boxes a nil *T
+// first — that never allocates, and *T's method set contains T's — so
+// only types that can carry the method pay for boxing got itself.
 func equal[T comparable](got, want T) bool {
-	if eq, ok := any(got).(interface{ Equal(T) bool }); ok {
-		return eq.Equal(want)
+	_, hasMethod := any((*T)(nil)).(interface{ Equal(T) bool })
+	if hasMethod || reflect.TypeOf((*T)(nil)).Elem().Kind() == reflect.Interface {
+		if eq, ok := any(got).(interface{ Equal(T) bool }); ok {
+			return eq.Equal(want)
+		}
 	}
 	return got == want
 }
 
-// safely guards predicates that can panic at runtime: since Go 1.20 an
+// safely guards work that can panic at runtime: since Go 1.20 an
 // interface type satisfies comparable, so == may compare uncomparable
-// dynamic types.
-func safely(pred func() bool) (ok bool, panicked string) {
+// dynamic types, and go-cmp panics on unexported fields.
+func safely[R any](fn func() R) (v R, panicked string) {
 	defer func() {
 		if r := recover(); r != nil {
 			panicked = fmt.Sprint(r)
 		}
 	}()
-	return pred(), ""
+	return fn(), ""
 }
 
 const uncomparableHint = "use DeepEqual, or ErrorIs for errors, when dynamic types are uncomparable"
+
+// failUncomparable reports a panic from comparing uncomparable dynamic
+// types; call it only when panicked is non-empty, so the success path
+// never boxes subject.
+func failUncomparable(t TB, fatal bool, msg []any, subject any, panicked string) {
+	t.Helper()
+	fail(t, fatal, msg, "cannot compare %T: %s\n%s", subject, panicked, uncomparableHint)
+}
 
 func Equal[T comparable](t TB, fatal bool, got, want T, msg []any) {
 	t.Helper()
 	eq, panicked := safely(func() bool { return equal(got, want) })
 	if panicked != "" {
-		fail(t, fatal, msg, "cannot compare %T: %s\n%s", got, panicked, uncomparableHint)
+		failUncomparable(t, fatal, msg, got, panicked)
 		return
 	}
 	if eq {
 		return
 	}
-	fail(t, fatal, msg, "not equal\n%s%s", gotWant(got, want), failureDiff(got, want))
+	fail(t, fatal, msg, "not equal\n%s%s",
+		aligned("got", display(got), "want", display(want)), failureDiff(got, want))
 }
 
 // failureDiff appends a go-cmp diff when the flat got/want lines are too
 // long to eyeball; the verdict itself never depends on it.
 func failureDiff(got, want any) string {
 	g, w := display(got), display(want)
-	if len(g)+len(w) < 80 && !strings.Contains(g, "\n") && !strings.Contains(w, "\n") {
+	fitsInline := len(g)+len(w) < 80 && !strings.Contains(g, "\n") && !strings.Contains(w, "\n")
+	if fitsInline {
 		return ""
 	}
-	diff, panicked := diffSafe(got, want, nil)
+	diff, panicked := safely(func() string { return gocmp.Diff(got, want) })
 	if panicked != "" || diff == "" {
 		return ""
 	}
@@ -125,7 +153,7 @@ func NotEqual[T comparable](t TB, fatal bool, got, want T, msg []any) {
 	t.Helper()
 	eq, panicked := safely(func() bool { return equal(got, want) })
 	if panicked != "" {
-		fail(t, fatal, msg, "cannot compare %T: %s\n%s", got, panicked, uncomparableHint)
+		failUncomparable(t, fatal, msg, got, panicked)
 		return
 	}
 	if !eq {
@@ -136,7 +164,7 @@ func NotEqual[T comparable](t TB, fatal bool, got, want T, msg []any) {
 
 func DeepEqual[T any](t TB, fatal bool, got, want T, opts []gocmp.Option) {
 	t.Helper()
-	diff, panicked := diffSafe(got, want, opts)
+	diff, panicked := safely(func() string { return gocmp.Diff(got, want, opts...) })
 	if panicked != "" {
 		fail(t, fatal, nil, "cannot compare %T: %s\npass a cmp.Option (cmpopts.IgnoreUnexported, cmp.AllowUnexported, ...) or give the type an Equal method", got, panicked)
 		return
@@ -145,16 +173,6 @@ func DeepEqual[T any](t TB, fatal bool, got, want T, opts []gocmp.Option) {
 		return
 	}
 	fail(t, fatal, nil, "not deep equal (-got +want):\n%s", diff)
-}
-
-// diffSafe contains go-cmp's panic on unexported fields.
-func diffSafe[T any](got, want T, opts []gocmp.Option) (diff, panicked string) {
-	defer func() {
-		if r := recover(); r != nil {
-			panicked = fmt.Sprint(r)
-		}
-	}()
-	return gocmp.Diff(got, want, opts...), ""
 }
 
 func NoError(t TB, fatal bool, err error, msg []any) {
@@ -178,7 +196,8 @@ func ErrorIs(t TB, fatal bool, err, target error, msg []any) {
 	if errors.Is(err, target) {
 		return
 	}
-	fail(t, fatal, msg, "error chain misses target\n   err: %v\ntarget: %v", err, target)
+	fail(t, fatal, msg, "error chain misses target\n%s",
+		aligned("err", fmt.Sprint(err), "target", fmt.Sprint(target)))
 }
 
 func ErrorNotIs(t TB, fatal bool, err, target error, msg []any) {
@@ -186,7 +205,8 @@ func ErrorNotIs(t TB, fatal bool, err, target error, msg []any) {
 	if !errors.Is(err, target) {
 		return
 	}
-	fail(t, fatal, msg, "error chain unexpectedly reaches target\n   err: %v\ntarget: %v", err, target)
+	fail(t, fatal, msg, "error chain unexpectedly reaches target\n%s",
+		aligned("err", fmt.Sprint(err), "target", fmt.Sprint(target)))
 }
 
 func ErrorAs(t TB, fatal bool, err error, target any, msg []any) {
@@ -206,7 +226,8 @@ func ErrorContains(t TB, fatal bool, err error, substr string, msg []any) {
 	if strings.Contains(err.Error(), substr) {
 		return
 	}
-	fail(t, fatal, msg, "error text misses substring\n err: %q\nwant: %q", err, substr)
+	fail(t, fatal, msg, "error text misses substring\n%s",
+		aligned("err", fmt.Sprintf("%q", err), "want", fmt.Sprintf("%q", substr)))
 }
 
 func ErrorEqual(t TB, fatal bool, err error, want string, msg []any) {
@@ -218,7 +239,8 @@ func ErrorEqual(t TB, fatal bool, err error, want string, msg []any) {
 	if err.Error() == want {
 		return
 	}
-	fail(t, fatal, msg, "wrong error text\n got: %q\nwant: %q", err, want)
+	fail(t, fatal, msg, "wrong error text\n%s",
+		aligned("got", fmt.Sprintf("%q", err), "want", fmt.Sprintf("%q", want)))
 }
 
 func True(t TB, fatal bool, v bool, msg []any) {
@@ -314,7 +336,8 @@ func Len(t TB, fatal bool, v any, want int, msg []any) {
 	if n == want {
 		return
 	}
-	fail(t, fatal, msg, "wrong length\n got: %d\nwant: %d\nvalue: %s", n, want, display(v))
+	fail(t, fatal, msg, "wrong length\n%s",
+		aligned("got", fmt.Sprint(n), "want", fmt.Sprint(want), "value", display(v)))
 }
 
 const notContainer = "%T is not a container; use Zero for scalar zero values"
@@ -350,7 +373,8 @@ func Contains(t TB, fatal bool, s, substr string, msg []any) {
 	if strings.Contains(s, substr) {
 		return
 	}
-	fail(t, fatal, msg, "substring missing\n    s: %q\nwant: %q", s, substr)
+	fail(t, fatal, msg, "substring missing\n%s",
+		aligned("s", fmt.Sprintf("%q", s), "want", fmt.Sprintf("%q", substr)))
 }
 
 func NotContains(t TB, fatal bool, s, substr string, msg []any) {
@@ -358,71 +382,101 @@ func NotContains(t TB, fatal bool, s, substr string, msg []any) {
 	if !strings.Contains(s, substr) {
 		return
 	}
-	fail(t, fatal, msg, "substring present\n         s: %q\nunexpected: %q", s, substr)
+	fail(t, fatal, msg, "substring present\n%s",
+		aligned("s", fmt.Sprintf("%q", s), "unexpected", fmt.Sprintf("%q", substr)))
 }
 
 func SliceContains[E comparable](t TB, fatal bool, s []E, want E, msg []any) {
 	t.Helper()
 	found, panicked := safely(func() bool { return slices.Contains(s, want) })
 	if panicked != "" {
-		fail(t, fatal, msg, "cannot compare %T: %s\n%s", want, panicked, uncomparableHint)
+		failUncomparable(t, fatal, msg, want, panicked)
 		return
 	}
 	if found {
 		return
 	}
-	fail(t, fatal, msg, "element missing\nslice: %s\n want: %s", display(s), display(want))
-}
-
-func MapContainsKey[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
-	t.Helper()
-	found, panicked := safely(func() bool { _, ok := m[key]; return ok })
-	if panicked != "" {
-		fail(t, fatal, msg, "cannot compare %T: %s\n%s", key, panicked, uncomparableHint)
-		return
-	}
-	if found {
-		return
-	}
-	fail(t, fatal, msg, "key missing\n map: %s\nwant: %s", display(m), display(key))
-}
-
-func MapNotContainsKey[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
-	t.Helper()
-	found, panicked := safely(func() bool { _, ok := m[key]; return ok })
-	if panicked != "" {
-		fail(t, fatal, msg, "cannot compare %T: %s\n%s", key, panicked, uncomparableHint)
-		return
-	}
-	if !found {
-		return
-	}
-	fail(t, fatal, msg, "key present\n       map: %s\nunexpected: %s", display(m), display(key))
+	fail(t, fatal, msg, "element missing\n%s",
+		aligned("slice", display(s), "want", display(want)))
 }
 
 func SliceNotContains[E comparable](t TB, fatal bool, s []E, want E, msg []any) {
 	t.Helper()
 	found, panicked := safely(func() bool { return slices.Contains(s, want) })
 	if panicked != "" {
-		fail(t, fatal, msg, "cannot compare %T: %s\n%s", want, panicked, uncomparableHint)
+		failUncomparable(t, fatal, msg, want, panicked)
 		return
 	}
 	if !found {
 		return
 	}
-	fail(t, fatal, msg, "element present\n     slice: %s\nunexpected: %s", display(s), display(want))
+	fail(t, fatal, msg, "element present\n%s",
+		aligned("slice", display(s), "unexpected", display(want)))
 }
 
-// Ordered reports got <op> bound, where ok is the evaluated comparison.
-func Ordered[T cmp.Ordered](t TB, fatal bool, ok bool, op string, got, bound T, msg []any) {
+func MapContainsKey[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
 	t.Helper()
-	if ok {
+	found, panicked := safely(func() bool { _, ok := m[key]; return ok })
+	if panicked != "" {
+		failUncomparable(t, fatal, msg, key, panicked)
 		return
 	}
-	fail(t, fatal, msg, "expected %s %s %s", display(got), op, display(bound))
+	if found {
+		return
+	}
+	fail(t, fatal, msg, "key missing\n%s",
+		aligned("map", display(m), "want", display(key)))
 }
 
-// recovered runs fn and returns its panic value, nil when it completes.
+func MapNotContainsKey[M ~map[K]V, K comparable, V any](t TB, fatal bool, m M, key K, msg []any) {
+	t.Helper()
+	found, panicked := safely(func() bool { _, ok := m[key]; return ok })
+	if panicked != "" {
+		failUncomparable(t, fatal, msg, key, panicked)
+		return
+	}
+	if !found {
+		return
+	}
+	fail(t, fatal, msg, "key present\n%s",
+		aligned("map", display(m), "unexpected", display(key)))
+}
+
+func Greater[T cmp.Ordered](t TB, fatal bool, got, bound T, msg []any) {
+	t.Helper()
+	if got > bound {
+		return
+	}
+	fail(t, fatal, msg, "expected %s > %s", display(got), display(bound))
+}
+
+func GreaterOrEqual[T cmp.Ordered](t TB, fatal bool, got, bound T, msg []any) {
+	t.Helper()
+	if got >= bound {
+		return
+	}
+	fail(t, fatal, msg, "expected %s >= %s", display(got), display(bound))
+}
+
+func Less[T cmp.Ordered](t TB, fatal bool, got, bound T, msg []any) {
+	t.Helper()
+	if got < bound {
+		return
+	}
+	fail(t, fatal, msg, "expected %s < %s", display(got), display(bound))
+}
+
+func LessOrEqual[T cmp.Ordered](t TB, fatal bool, got, bound T, msg []any) {
+	t.Helper()
+	if got <= bound {
+		return
+	}
+	fail(t, fatal, msg, "expected %s <= %s", display(got), display(bound))
+}
+
+// recovered runs fn and returns its raw panic value, nil when it
+// completes. It stays separate from safely on purpose: Panics needs the
+// untouched value so even panic("") counts as a panic.
 func recovered(fn func()) (r any) {
 	defer func() { r = recover() }()
 	fn()
